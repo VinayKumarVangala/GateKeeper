@@ -97,8 +97,8 @@ Run the tests with `python -m pytest tests`.
 ## 🌐 Deployed on Hugging Face Spaces
 
 This environment is fully Dockerized and deployed via Hugging Face. When visiting the Space, you will be greeted by an interactive application that demonstrates the work done:
-- Select an action (e.g., `block_ip`, `rate_limit_path`).
-- Submit to see the internal environment state evolve and observe the reward signals.
+- Choose an attack, then an action (e.g., `block_ip`, `rate_limit_path`).
+- Step the simulation to see the score, reward and environment state change. Each visitor gets a separate simulation.
 
 ## 📝 Compliance
 - All evaluation scores are mathematically normalized strictly within `(0.0, 1.0)`.

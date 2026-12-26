@@ -4,6 +4,7 @@ from typing import Dict, Any, Optional
 
 from .gatekeeper_env import GatekeeperEnv
 from .models import ActionModel
+from .progress import ATTACKS, describe_progress
 
 # --- FastAPI Initialization ---
 app = FastAPI(title="Gatekeeper OpenEnv Server")
@@ -50,10 +51,19 @@ with gr.Blocks(title="Gatekeeper Demo", theme=gr.themes.Soft(primary_hue="blue",
         """
     )
     
+    # Gradio gives each visitor their own copy, separate from the API's environment.
+    session_env = gr.State(GatekeeperEnv())
+
     with gr.Row():
         with gr.Column(scale=1):
             with gr.Group():
                 gr.Markdown("### 📡 Security Control Panel")
+                attack = gr.Dropdown(
+                    choices=list(ATTACKS),
+                    label="Attack",
+                    value="Brute force",
+                    info="Changing the attack starts a new episode."
+                )
                 action_type = gr.Dropdown(
                     choices=["noop", "block_ip", "rate_limit_ip", "rate_limit_path", "enable_challenge", "add_waf_rule", "whitelist_ip", "clear_actions"], 
                     label="Action Type", 
@@ -62,7 +72,7 @@ with gr.Blocks(title="Gatekeeper Demo", theme=gr.themes.Soft(primary_hue="blue",
                 )
                 ip_param = gr.Textbox(
                     label="Target Entity (Optional)", 
-                    placeholder="e.g. 10.0.0.5 or /api/login",
+                    placeholder="e.g. 10.0.0.5 or /login",
                     info="Specify the IP address or endpoint path to apply the action onto."
                 )
                 
@@ -70,10 +80,12 @@ with gr.Blocks(title="Gatekeeper Demo", theme=gr.themes.Soft(primary_hue="blue",
                 step_btn = gr.Button("▶ Step Environment", variant="primary", scale=2)
                 reset_btn = gr.Button("🔄 Reset Episode", variant="secondary", scale=1)
                 
+            progress = gr.Markdown()
+
             with gr.Accordion("ℹ️ How to Use", open=False):
                 gr.Markdown(
                     """
-                    1. **Reset Episode:** Start a new network traffic simulation.
+                    1. **Attack:** Choose which attack to defend against. **Reset Episode** starts it again.
                     2. **Select Action:** Choose a WAF mitigation strategy from the dropdown. 
                         - `noop`: Monitor traffic without intervention.
                         - `block_ip`: Completely blocks an IP address.
@@ -84,7 +96,7 @@ with gr.Blocks(title="Gatekeeper Demo", theme=gr.themes.Soft(primary_hue="blue",
                         - `whitelist_ip`: Explicitly trust an IP to bypass limits.
                         - `clear_actions`: Flush active mitigation rules to factory state.
                     3. **Target Entity:** Enter the suspicious IP or endpoint, if your action requires a target.
-                    4. **Step Environment:** Apply the action and advance the simulation by one step. Observe the changes in network traffic and your defensive reward.
+                    4. **Step Environment:** Apply the action and advance the simulation by one step. Your score updates after each step.
                     """
                 )
                 
@@ -98,22 +110,44 @@ with gr.Blocks(title="Gatekeeper Demo", theme=gr.themes.Soft(primary_hue="blue",
     def as_json(result):
         return {**result, "observation": result["observation"].model_dump()}
 
-    async def do_step(act_type, ip):
+    def page_outputs(visitor_env, result):
+        return (
+            visitor_env,
+            describe_progress(visitor_env),
+            as_json(result),
+            visitor_env.state().model_dump(),
+        )
+
+    async def do_reset(visitor_env, attack_label):
+        result = await visitor_env.reset(ATTACKS[attack_label])
+        return page_outputs(visitor_env, result)
+
+    async def do_step(visitor_env, attack_label, act_type, ip):
+        if visitor_env.state() is None:
+            await visitor_env.reset(ATTACKS[attack_label])
+        if visitor_env.is_done:
+            gr.Info("This episode has finished. Reset it to play again.")
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+
         target = (ip or "").strip()
         params = {}
         if target and act_type == "add_waf_rule":
             params = {"field": "path" if target.startswith("/") else "ip", "pattern": target}
         elif target:
             params = {"target": target}
-        act = ActionModel(action_type=act_type, parameters=params)
-        res = await env.step(act)
-        return as_json(res), env.state().model_dump()
+        action = ActionModel(action_type=act_type, parameters=params)
+        result = await visitor_env.step(action)
+        if result["info"]["action_error"]:
+            gr.Warning(f"Action had no effect: {result['info']['action_error']}")
+        return page_outputs(visitor_env, result)
 
-    async def do_reset():
-        res = await env.reset()
-        return as_json(res), env.state().model_dump()
-
-    step_btn.click(do_step, inputs=[action_type, ip_param], outputs=[result_json, state_json])
-    reset_btn.click(do_reset, inputs=[], outputs=[result_json, state_json])
+    outputs = [session_env, progress, result_json, state_json]
+    step_btn.click(do_step, inputs=[session_env, attack, action_type, ip_param], outputs=outputs)
+    gr.on(
+        [demo.load, reset_btn.click, attack.change],
+        do_reset,
+        inputs=[session_env, attack],
+        outputs=outputs,
+    )
 
 app = gr.mount_gradio_app(app, demo, path="/")
