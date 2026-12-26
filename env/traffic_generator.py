@@ -23,8 +23,8 @@ class TrafficGenerator:
         self.current_step = 0
         
         # Pre-generate some known IPs to simulate recurring users/attackers
-        self.legit_ips = list({self._generate_ip() for _ in range(50)})
-        self.attacker_ips = list({self._generate_ip() for _ in range(200)})
+        self.legit_ips = list(dict.fromkeys(self._generate_ip() for _ in range(50)))
+        self.attacker_ips = list(dict.fromkeys(self._generate_ip() for _ in range(200)))
         
         # Common Endpoints
         self.endpoints = ["/", "/home", "/login", "/api/data", "/settings", "/profile"]
@@ -56,7 +56,8 @@ class TrafficGenerator:
                 "ip": self.random.choice(self.legit_ips),
                 "path": self.random.choice(self.endpoints[:4]),
                 "status": self._generate_status_code("normal"),
-                "timestamp": self.current_step
+                "timestamp": self.current_step,
+                "is_attack": False
             }
             for _ in range(num_requests)
         ]
@@ -75,7 +76,8 @@ class TrafficGenerator:
                     "ip": ip,
                     "path": "/login",
                     "status": self._generate_status_code("bruteforce"),
-                    "timestamp": self.current_step
+                    "timestamp": self.current_step,
+                    "is_attack": True
                 })
         return logs[:self.MAX_LOGS_PER_STEP]
 
@@ -92,7 +94,8 @@ class TrafficGenerator:
                     "ip": ip,
                     "path": self._choose_endpoint(),
                     "status": self.random.choice([200, 500, 503]),
-                    "timestamp": self.current_step
+                    "timestamp": self.current_step,
+                    "is_attack": True
                 })
         return logs[:self.MAX_LOGS_PER_STEP]
 

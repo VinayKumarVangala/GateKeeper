@@ -1,6 +1,6 @@
 import os
 from fastapi import FastAPI, HTTPException
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from .gatekeeper_env import GatekeeperEnv
 from .models import ActionModel
@@ -10,10 +10,12 @@ app = FastAPI(title="Gatekeeper OpenEnv Server")
 env = GatekeeperEnv()
 
 @app.post("/reset")
-async def reset():
-    """Reset the environment to start a new episode."""
+async def reset(task: Optional[str] = None):
+    """Reset the environment, optionally for a single task such as task2_ddos."""
     try:
-        return await env.reset()
+        return await env.reset(task)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

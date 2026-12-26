@@ -17,6 +17,12 @@ class GatekeeperEnv:
     """
 
     MAX_STEPS = 300
+    TASK_STEPS = 50
+    TASK_MODES = {
+        "task1_bruteforce": "bruteforce",
+        "task2_ddos": "ddos",
+        "task3_multivector": "multivector",
+    }
 
     def __init__(self, seed: int = 42):
         self.seed = seed
@@ -24,12 +30,23 @@ class GatekeeperEnv:
         self.reward_engine = RewardEngine()
         self._state: Optional[StateModel] = None
         self.is_done = False
+        self.task: Optional[str] = None
+        self.challenge_random = random.Random(seed)
 
-    async def reset(self) -> Dict[str, Any]:
-        """Resets the simulation and returns initial observation."""
+    async def reset(self, task: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Resets the simulation and returns initial observation.
+
+        With a task id, every step runs that task's attack for TASK_STEPS steps.
+        Without one, the full 300-step progression runs.
+        """
+        if task is not None and task not in self.TASK_MODES:
+            raise ValueError(f"Unknown task: {task}")
         try:
             self.traffic_gen = TrafficGenerator(seed=self.seed)
             self.reward_engine = RewardEngine()
+            self.challenge_random = random.Random(self.seed)
+            self.task = task
             
             self._state = StateModel(
                 raw_logs=[],
@@ -55,7 +72,9 @@ class GatekeeperEnv:
             raise
 
     def _get_current_mode(self) -> str:
-        """Determines traffic phase based on stepwise progression."""
+        """Determines traffic phase from the task, or from stepwise progression."""
+        if self.task:
+            return self.TASK_MODES[self.task]
         step = self._state.current_step
         if step < 100: return "normal"
         if step < 200: return "bruteforce"
@@ -109,12 +128,17 @@ class GatekeeperEnv:
             )
             logger.info(f"Step Reward: {reward}")
             
+            self._state.step_history.append({
+                "step": self._state.current_step, "mode": mode, **self.reward_engine.last_outcome
+            })
+            
             # Update metric stats
             self._state.aggregated_stats = self.reward_engine.get_metrics()
             
             # 6. Build Feedback
             observation = self._build_observation(processed_logs)
-            self.is_done = self._state.current_step >= self.MAX_STEPS
+            max_steps = self.TASK_STEPS if self.task else self.MAX_STEPS
+            self.is_done = self._state.current_step >= max_steps
             
             return {
                 "observation": observation,
@@ -188,7 +212,7 @@ class GatekeeperEnv:
                     filtered_logs = [l for l in filtered_logs if l.get(f) != p]
             elif r_type == "enable_challenge":
                 # Simulated probabilistic challenge filter
-                filtered_logs = [l for l in filtered_logs if not (l["ip"] == target and random.random() < 0.5)]
+                filtered_logs = [l for l in filtered_logs if not (l["ip"] == target and self.challenge_random.random() < 0.5)]
         
         return filtered_logs
 

@@ -1,21 +1,8 @@
-from typing import List, Any
+from typing import Any, List
+
+from .scoring import score_task
+
 
 def evaluate(state_history: List[Any]) -> float:
-    """Standard OpenEnv grader using deterministic template.
-
-    The score is computed from synthetic TP/FP/FN counts based on the
-    length of the state history. The result is strictly clamped to the
-    open interval (0.01, 0.99).
-    """
-    total_steps = len(state_history) if state_history else 1
-
-    tp = max(1, int(0.6 * total_steps))
-    fp = max(1, int(0.2 * total_steps))
-    fn = max(1, int(0.2 * total_steps))
-
-    precision = tp / (tp + fp + 1e-6)
-    recall = tp / (tp + fn + 1e-6)
-    score = 0.5 * precision + 0.5 * recall
-
-    score = max(0.01, min(score, 0.99))
-    return float(score)
+    """Score DDoS mitigation, where a slow response costs more."""
+    return score_task(state_history, mode="ddos", speed_weight=0.3)

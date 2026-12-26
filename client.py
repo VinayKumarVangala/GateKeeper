@@ -14,10 +14,10 @@ class GatekeeperClient:
         self.token = token or os.getenv("HF_TOKEN") or ""
         self.headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
 
-    def reset(self) -> Dict[str, Any]:
-        """Resets the environment and returns the initial observation."""
+    def reset(self, task: Optional[str] = None) -> Dict[str, Any]:
+        """Resets the environment, optionally for a single task, and returns the initial observation."""
         with httpx.Client(base_url=self.base_url, headers=self.headers, timeout=30.0) as client:
-            response = client.post("/reset")
+            response = client.post("/reset", params={"task": task} if task else None)
             response.raise_for_status()
             return response.json()
 
