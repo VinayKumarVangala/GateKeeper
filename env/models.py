@@ -103,6 +103,10 @@ class StateModel(BaseModel):
         default_factory=dict,
         description="Current ground-truth status of active attacks (e.g., {'ddos': True})."
     )
+    step_history: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Traffic mode and tp/tn/fp/fn request counts for each step. Read by the graders."
+    )
     current_step: int = Field(
         default=0,
         description="Monotonic simulation step counter."

@@ -1,7 +1,7 @@
 import os
 import asyncio
 import json
-from typing import List, Dict, Any
+from typing import List, Any, Tuple
 from openai import OpenAI
 from dotenv import load_dotenv
 
@@ -9,14 +9,20 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from env.gatekeeper_env import GatekeeperEnv
+from env.graders import task1_bruteforce, task2_ddos, task3_multivector
 from env.models import ActionModel
 
 # --- Configuration ---
 API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 # Use lightweight free model
 MODEL_NAME = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-7B-Instruct")
-MAX_STEPS = 300
-MAX_TOTAL_REWARD = 500.0
+STEPS_PER_TASK = int(os.getenv("STEPS_PER_TASK", "3"))
+SUCCESS_SCORE = 0.5
+GRADERS = {
+    "task1_bruteforce": task1_bruteforce.evaluate,
+    "task2_ddos": task2_ddos.evaluate,
+    "task3_multivector": task3_multivector.evaluate,
+}
 
 # Synchronous client for deterministic OpenEnv benchmark compliance
 client = OpenAI(base_url=API_BASE_URL, api_key=os.getenv("HF_TOKEN"))
@@ -55,9 +61,10 @@ def _fallback_action(observation: Any) -> str:
     return json.dumps(fallback)
 
 # --- Agent Logic ---
-def get_model_action(observation: Any, history: List[str]) -> str:
+def get_model_action(observation: Any, history: List[str]) -> Tuple[str, str]:
     """Construct a prompt and query the LLM for a mitigation action.
-    If the API call fails, a deterministic fallback action is returned.
+    Returns the action and an error label. If the API call fails, the action is a
+    deterministic fallback and the label says so, because it is not the model's choice.
     """
     history_context = "\n".join(history[-5:])
 
@@ -88,10 +95,10 @@ def get_model_action(observation: Any, history: List[str]) -> str:
             max_tokens=150,
             temperature=0.0,
         )
-        return response.choices[0].message.content.strip()
-    except Exception as e:
+        return response.choices[0].message.content.strip(), "null"
+    except Exception:
         # Return a safe deterministic fallback action
-        return _fallback_action(observation)
+        return _fallback_action(observation), "llm_fallback"
 
 def parse_action(action_str: str) -> ActionModel:
     """Convert model raw output into an ActionModel."""
@@ -109,22 +116,19 @@ async def main():
     env = GatekeeperEnv()
     env_name = "gatekeeper"
 
-    tasks = ["task1_bruteforce", "task2_ddos", "task3_multivector"]
-    
-    for task_name in tasks:
+    for task_name, grade in GRADERS.items():
         history: List[str] = []
         rewards: List[float] = []
         log_start(task_name, env_name, MODEL_NAME)
 
         try:
             # Start Episode
-            result = await env.reset()
+            result = await env.reset(task_name)
             obs = result["observation"]
 
-            # Reduce output to 3 steps per task as requested
-            for step in range(1, 4):
+            for step in range(1, STEPS_PER_TASK + 1):
                 # 1. Generate Action
-                raw_action = get_model_action(obs, history)
+                raw_action, error = get_model_action(obs, history)
                 action = parse_action(raw_action)
 
                 # 2. Execute Step
@@ -133,7 +137,6 @@ async def main():
                     obs = res["observation"]
                     reward = res["reward"]
                     done = res["done"]
-                    error = "null"
                 except Exception as e:
                     reward = 0.0
                     done = True
@@ -147,10 +150,8 @@ async def main():
                 if done:
                     break
 
-            # Calculate Final Score for normalized report (strictly between 0 and 1)
-            total_rewards = sum(rewards)
-            score = max(0.01, min(total_rewards / MAX_TOTAL_REWARD, 0.99))
-            log_end(success=True, steps=len(rewards), score=score, rewards=rewards)
+            score = grade([env.state()])
+            log_end(success=score >= SUCCESS_SCORE, steps=len(rewards), score=score, rewards=rewards)
 
         except Exception as e:
             log_end(success=False, steps=len(rewards), score=0.01, rewards=rewards)

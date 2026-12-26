@@ -19,7 +19,7 @@ This repository is compliant with **OpenEnv** standards and designed for RL agen
 - Simulates Brute Force, DDoS, and Multi-vector attacks in real-time.
 - Strict OpenEnv compliance with step/reset semantics.
 - Progressive difficulty levels (Easy, Medium, Hard).
-- Deterministic task graders evaluating precision, recall, and time-to-mitigate.
+- Deterministic task graders that score what the agent's rules blocked: precision, recall, false positives and time-to-mitigate.
 - Built-in WAF (Web Application Firewall) simulation with action space (block IP, rate limit, challenge).
 - Interactive **Gradio Web Demo** available on Hugging Face Spaces.
 
@@ -34,6 +34,7 @@ This repository is compliant with **OpenEnv** standards and designed for RL agen
 │   ├── reward_engine.py     # dense reward computation logic
 │   ├── server.py            # FastAPI + Gradio server for deployment
 │   └── graders/             # Deterministic task evaluators
+│       ├── scoring.py       # Shared metrics and score formula
 │       ├── task1_bruteforce.py
 │       ├── task2_ddos.py
 │       └── task3_multivector.py
@@ -64,6 +65,21 @@ This repository is compliant with **OpenEnv** standards and designed for RL agen
    python inference.py
    ```
 
+## 📊 Scoring
+Every simulated request carries a hidden attack label. The environment counts which requests the active rules blocked, and each grader scores its own attack:
+
+`score = F1 × (1 − false positive rate) × response speed`
+
+| Task | Difference |
+|---|---|
+| `task1_bruteforce` | Response speed can cost up to 20% |
+| `task2_ddos` | Response speed can cost up to 30% |
+| `task3_multivector` | The false positive penalty is squared |
+
+Doing nothing and blocking everyone both score the minimum, 0.01. Start one task with `POST /reset?task=task2_ddos`. `inference.py` runs `STEPS_PER_TASK` steps for each task (3 by default, 50 at most).
+
+Run the tests with `python -m pytest tests`.
+
 ## 🌐 Deployed on Hugging Face Spaces
 
 This environment is fully Dockerized and deployed via Hugging Face. When visiting the Space, you will be greeted by an interactive application that demonstrates the work done:
@@ -72,4 +88,4 @@ This environment is fully Dockerized and deployed via Hugging Face. When visitin
 
 ## 📝 Compliance
 - All evaluation scores are mathematically normalized strictly within `(0.0, 1.0)`.
-- Implements 3 unique task graders properly validated against the `openenv-core` specification.
+- Implements 3 task graders, listed in `openenv.yaml`.

@@ -19,18 +19,7 @@ class RewardEngine:
         
         # State tracking
         self.first_detection_step: Optional[int] = None
-
-    def _is_attack(self, log: Dict[str, Any], state: StateModel) -> bool:
-        """Determines if a log entry describes an attack."""
-        status = log.get("status", 200)
-        # Direct check for common attack indicators
-        if status in {401, 403}:
-            return True
-        # Check global state flags (simplified logic)
-        if any(state.attack_flags.values()):
-            # Potentially implement IP-based ground truth comparison
-            pass
-        return False
+        self.last_outcome: Dict[str, int] = {}
 
     def compute_reward(self, original_logs: List[Dict[str, Any]], processed_logs: List[Dict[str, Any]], state: StateModel) -> float:
         """
@@ -40,13 +29,13 @@ class RewardEngine:
         tp, tn, fp, fn = 0, 0, 0, 0
         
         # O(N) counts for remaining logs
-        remaining_counter = Counter((l["ip"], l["path"], l["status"]) for l in processed_logs)
+        remaining_counter = Counter((l["ip"], l["path"], l["status"], l["is_attack"]) for l in processed_logs)
 
         # O(N) traversal of original logs
         for log in original_logs:
             self.total_requests += 1
-            log_key = (log["ip"], log["path"], log["status"])
-            is_atk = self._is_attack(log, state)
+            is_atk = log["is_attack"]
+            log_key = (log["ip"], log["path"], log["status"], is_atk)
             
             if is_atk:
                 self.attack_requests += 1
@@ -64,6 +53,8 @@ class RewardEngine:
                 else:
                     fp += 1 # Legit request blocked (False Positive)
                     self.false_positives += 1
+
+        self.last_outcome = {"tp": tp, "tn": tn, "fp": fp, "fn": fn}
 
         # --- Latency Bonus / Penalty ---
         # Only applies once at the point of first mitigation
