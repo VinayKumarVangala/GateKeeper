@@ -85,7 +85,7 @@ def test_blocking_ddos_sources_is_rewarded():
         await env.reset("task2_ddos")
         for ip in env.traffic_gen.attacker_ips:
             env.state().active_mitigations.append(
-                {"type": "block_ip", "target": ip, "expires_at": 999, "params": {}}
+                {"type": "block_ip", "field": "ip", "target": ip, "limit": 10, "expires_at": 999}
             )
         return await env.step(ActionModel(action_type="noop"))
 

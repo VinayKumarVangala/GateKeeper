@@ -65,6 +65,20 @@ This repository is compliant with **OpenEnv** standards and designed for RL agen
    python inference.py
    ```
 
+## 🛡️ Actions
+| Action | Parameters | Effect |
+|---|---|---|
+| `block_ip` | `ip` | Blocks the IP |
+| `rate_limit_ip` | `ip`, `limit` | Allows `limit` requests per step from the IP |
+| `rate_limit_path` | `path`, `limit` | Allows `limit` requests per step to the path |
+| `enable_challenge` | `ip` | Drops about half of the IP's requests |
+| `add_waf_rule` | `field` (`path` or `ip`), `pattern` | Blocks requests where the field equals the pattern |
+| `whitelist_ip` | `ip` | Exempts the IP from every other rule |
+| `clear_actions` | none | Removes all rules |
+| `noop` | none | Changes nothing |
+
+Rules last `duration` steps (60 by default), and `limit` defaults to 10. An action that cannot take effect is reported in `info.action_error`.
+
 ## 📊 Scoring
 Every simulated request carries a hidden attack label. The environment counts which requests the active rules blocked, and each grader scores its own attack:
 

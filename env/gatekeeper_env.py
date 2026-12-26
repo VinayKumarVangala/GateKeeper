@@ -5,6 +5,7 @@ from typing import Dict, Any, Tuple, List, Optional
 from .models import ObservationModel, ActionModel, StateModel
 from .traffic_generator import TrafficGenerator
 from .reward_engine import RewardEngine
+from .rules import add_rule, apply_rules, build_rule
 
 # --- Logging Configuration ---
 logging.basicConfig(level=logging.INFO)
@@ -31,7 +32,7 @@ class GatekeeperEnv:
         self._state: Optional[StateModel] = None
         self.is_done = False
         self.task: Optional[str] = None
-        self.challenge_random = random.Random(seed)
+        self.rule_random = random.Random(seed)
 
     async def reset(self, task: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -45,7 +46,7 @@ class GatekeeperEnv:
         try:
             self.traffic_gen = TrafficGenerator(seed=self.seed)
             self.reward_engine = RewardEngine()
-            self.challenge_random = random.Random(self.seed)
+            self.rule_random = random.Random(self.seed)
             self.task = task
             
             self._state = StateModel(
@@ -96,6 +97,7 @@ class GatekeeperEnv:
             logger.info(f"Action Recv: {action.action_type}")
             
             # 2. Get Raw Traffic
+            action_error = self._update_rules(action)
             raw_logs = self.traffic_gen.step(mode=mode)
             if not raw_logs:
                 # Handle edge case for empty traffic step
@@ -103,14 +105,14 @@ class GatekeeperEnv:
                     "observation": self._build_observation([]),
                     "reward": 0.0,
                     "done": self.is_done,
-                    "info": {"step": self._state.current_step, "mode": mode}
+                    "info": {"step": self._state.current_step, "mode": mode, "action_error": action_error}
                 }
             
             # Use shallow copy for efficiency
             original_logs = list(raw_logs)
             
             # 3. Filter Traffic via Action Engine
-            processed_logs = self._apply_action(action, raw_logs)
+            processed_logs = apply_rules(self._state.active_mitigations, raw_logs, self.rule_random)
             
             # 4. State Update
             self._state.raw_logs.extend(processed_logs)
@@ -144,7 +146,7 @@ class GatekeeperEnv:
                 "observation": observation,
                 "reward": reward,
                 "done": self.is_done,
-                "info": {"step": self._state.current_step, "mode": mode}
+                "info": {"step": self._state.current_step, "mode": mode, "action_error": action_error}
             }
         except Exception as e:
             logger.error(f"Error in simulation step {self._state.current_step}: {e}")
@@ -161,60 +163,22 @@ class GatekeeperEnv:
             r for r in self._state.active_mitigations if r["expires_at"] > current
         ]
 
-    def _apply_action(self, action: ActionModel, logs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Orchestrates rule management and O(N) log filtering."""
+    def _update_rules(self, action: ActionModel) -> Optional[str]:
+        """Applies the action to the active rules. Returns why it had no effect, if it had none."""
         self._cleanup_expired_rules()
 
-        # Handle new action arrival
-        if action.action_type not in {"noop", "clear_actions"}:
-            params = action.parameters
-            duration = params.get("duration", 60)
-            self._state.active_mitigations.append({
-                "type": action.action_type,
-                "target": params.get("ip") or params.get("path") or params.get("target"),
-                "expires_at": self._state.current_step + duration,
-                "params": params
-            })
-        elif action.action_type == "clear_actions":
+        if action.action_type == "noop":
+            return None
+        if action.action_type == "clear_actions":
             self._state.active_mitigations = []
+            return None
 
-        # Rules Priority: Block > Rate Limit > Challenge > WAF
-        rule_priority = {"block_ip": 1, "rate_limit_ip": 2, "enable_challenge": 3, "waf_rule": 4}
-        sorted_rules = sorted(self._state.active_mitigations, key=lambda x: rule_priority.get(x["type"], 99))
-
-        # Pre-process rules for faster filtering
-        # Optimize shared IPs for block checks
-        blocked_ips = {r["target"] for r in sorted_rules if r["type"] == "block_ip"}
-        # Map rate limits
-        rate_limits = {r["target"]: r["params"].get("limit", 10) for r in sorted_rules if r["type"] == "rate_limit_ip"}
-
-        filtered_logs = logs
-        for rule in sorted_rules:
-            r_type, target, params = rule["type"], rule["target"], rule.get("params", {})
-            
-            if r_type == "block_ip":
-                # IPs are checked against the precompiled set for O(1) lookup
-                filtered_logs = [l for l in filtered_logs if l["ip"] not in blocked_ips]
-            elif r_type == "rate_limit_ip":
-                # Track limiters locally per IP
-                limit, count = rate_limits.get(target, 10), 0
-                new_logs = []
-                for l in filtered_logs:
-                    if l["ip"] == target:
-                        count += 1
-                        if count <= limit: new_logs.append(l)
-                    else:
-                        new_logs.append(l)
-                filtered_logs = new_logs
-            elif r_type == "waf_rule":
-                f, p, act = params.get("field", "path"), params.get("pattern", ""), params.get("action", "block")
-                if act == "block":
-                    filtered_logs = [l for l in filtered_logs if l.get(f) != p]
-            elif r_type == "enable_challenge":
-                # Simulated probabilistic challenge filter
-                filtered_logs = [l for l in filtered_logs if not (l["ip"] == target and self.challenge_random.random() < 0.5)]
-        
-        return filtered_logs
+        try:
+            rule = build_rule(action.action_type, action.parameters, self._state.current_step)
+        except ValueError as e:
+            return str(e)
+        self._state.active_mitigations = add_rule(self._state.active_mitigations, rule)
+        return None
 
     def _build_observation(self, logs: List[Dict[str, Any]]) -> ObservationModel:
         """Efficiently compiles aggregation stats into an ObservationModel."""
