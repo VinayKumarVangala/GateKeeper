@@ -83,7 +83,10 @@ def get_model_action(observation: Any, history: List[str]) -> Tuple[str, str]:
     Available Actions:
     - block_ip(ip=\"x.x.x.x\", duration=60)
     - rate_limit_ip(ip=\"x.x.x.x\", limit=10, duration=60)
+    - rate_limit_path(path=\"/login\", limit=10, duration=60)
     - enable_challenge(target=\"x.x.x.x\", duration=60)
+    - add_waf_rule(field=\"path\", pattern=\"/login\", duration=60)
+    - whitelist_ip(ip=\"x.x.x.x\", duration=60)
     - noop()
 
     Output ONLY JSON in the format: {{"action_type": "...", "parameters": {{...}}}}
@@ -137,6 +140,8 @@ async def main():
                     obs = res["observation"]
                     reward = res["reward"]
                     done = res["done"]
+                    if res["info"]["action_error"]:
+                        error = res["info"]["action_error"]
                 except Exception as e:
                     reward = 0.0
                     done = True

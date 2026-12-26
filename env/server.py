@@ -95,18 +95,23 @@ with gr.Blocks(title="Gatekeeper Demo", theme=gr.themes.Soft(primary_hue="blue",
                 with gr.TabItem("⚙️ Internal State"):
                     state_json = gr.JSON(label="Full Environment Dump")
 
+    def as_json(result):
+        return {**result, "observation": result["observation"].model_dump()}
+
     async def do_step(act_type, ip):
+        target = (ip or "").strip()
         params = {}
-        if ip: params["ip"] = ip
-        if act_type in ["block_ip", "rate_limit_ip", "enable_challenge"]:
-           params["duration"] = 60
+        if target and act_type == "add_waf_rule":
+            params = {"field": "path" if target.startswith("/") else "ip", "pattern": target}
+        elif target:
+            params = {"target": target}
         act = ActionModel(action_type=act_type, parameters=params)
         res = await env.step(act)
-        return res, env.state()
+        return as_json(res), env.state().model_dump()
 
     async def do_reset():
         res = await env.reset()
-        return res, env.state()
+        return as_json(res), env.state().model_dump()
 
     step_btn.click(do_step, inputs=[action_type, ip_param], outputs=[result_json, state_json])
     reset_btn.click(do_reset, inputs=[], outputs=[result_json, state_json])
