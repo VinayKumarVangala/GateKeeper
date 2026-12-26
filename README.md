@@ -13,6 +13,8 @@ base_path: /
 
 Gatekeeper is a real-world simulation environment where an AI agent learns to defend a web service against denial-of-service (DoS) and volumetric attacks by analyzing streaming network logs and taking preventive actions. 
 
+**Live demo:** https://vkspace-gatekeeper-env.hf.space (it sleeps after two days without visitors, then takes a moment to start)
+
 This repository is compliant with **OpenEnv** standards and designed for RL agent evaluations and benchmarks in the cybersecurity domain. 
 
 ## ✨ Features
